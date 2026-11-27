@@ -1,0 +1,14 @@
+.env
+.env.*
+.git
+.github
+.claude
+.gitignore
+.dockerignore
+__pycache__
+*.pyc
+*.db
+*.sqlite
+files/
+dev-plan.md
+Dockerfile
