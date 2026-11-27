@@ -196,6 +196,8 @@ services:
       - "127.0.0.1:9000:9000"
 ```
 
+Builds of the `dev` branch are published as `ghcr.io/canofsocks/community-tab-display:dev` (and `dev-<short sha>`).
+
 The container runs as uid 1000, so the archive must be readable by that user (or set `user:`). It has a health check
 on `/healthz`. The generator can run from the same image:
 
