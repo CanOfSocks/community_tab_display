@@ -5,6 +5,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FILES_DIR=/app/files \
     TRUSTED_PROXIES=1
 
+# gunicorn's control socket goes here; the app user has no home directory
+ENV XDG_RUNTIME_DIR=/tmp
+
 WORKDIR /app
 
 # dependencies first, so code changes don't reinstall them
