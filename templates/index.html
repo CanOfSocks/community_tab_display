@@ -1,23 +1,19 @@
 {% extends 'base.html' %}
 
 {% block content %}
-    {% for author in authors %}
-    <tr data-timestamp="{{ author.timestamp.timestamp() }}">
-        <td>
-            <div class="post-header">
-                <img src="{{ author.profile_pic_url or '' }}" alt="Profile Picture" loading="lazy">
-                <div>
-                    <h3>
-                        <a href="{{ url_for('channel_page', channel_id=author.channel_id) }}" style="color: white; text-decoration: none;">
-                            {{ author.channel_name }}
-                        </a>
-                    </h3>
-                    <p style="color: #888; margin: 0;">{{ author.post_count }} posts</p>
-                    
-                    <p style="color: #888; margin: 0;"><i>Last update: </i></p>
-                </div>
+    {% for channel in channels %}
+    <article class="post channel-card">
+        <header class="post-header">
+            <img class="avatar" src="{{ avatar_url(channel.profile_pic_url, 50) }}" alt="" loading="lazy" width="50" height="50">
+            <div>
+                <h3><a href="{{ url_for('channel_page', channel_id=channel.channel_id) }}" class="channel-link">{{ channel.channel_name or channel.channel_id }}</a></h3>
+                <p class="muted">{{ '{:,}'.format(channel.post_count) }} post{{ '' if channel.post_count == 1 else 's' }}
+                    &middot; <a href="{{ url_for('channel_rss_feed', channel_id=channel.channel_id) }}" class="muted">RSS</a></p>
+                {% if channel.latest_post_at %}
+                <p class="muted"><i>Latest post:</i> <time datetime="{{ channel.latest_post_at|iso }}">{{ channel.latest_post_at.strftime('%Y-%m-%d') }}</time></p>
+                {% endif %}
             </div>
-        </td>
-    </tr>
+        </header>
+    </article>
     {% endfor %}
 {% endblock %}

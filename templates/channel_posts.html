@@ -1,27 +1,49 @@
 {% extends 'base.html' %}
 {% from 'post_macro.html' import render_post %}
 
-{% block title %}{{ channel_name }} - Posts{% endblock %}
+{% block title %}{{ channel.channel_name or channel.channel_id }} - Posts{% endblock %}
+
+{% block feeds %}
+    {{ super() }}
+    <link rel="alternate" type="application/rss+xml" title="{{ channel.channel_name or channel.channel_id }}" href="{{ url_for('channel_rss_feed', channel_id=channel.channel_id) }}">
+{% endblock %}
 
 {% block content %}
+    <header class="channel-header">
+        <img class="avatar" src="{{ avatar_url(channel.profile_pic_url, 80) }}" alt="" width="80" height="80">
+        <div>
+            <h2>{{ channel.channel_name or channel.channel_id }}</h2>
+            <p class="muted">
+                {{ '{:,}'.format(channel.post_count) }} post{{ '' if channel.post_count == 1 else 's' }}
+                &middot; <a href="{{ youtube_url('channel', channel.channel_id) }}" target="_blank" rel="noopener noreferrer" class="link-block">YouTube</a>
+                &middot; <a href="{{ url_for('channel_rss_feed', channel_id=channel.channel_id) }}" class="link-block">RSS</a>
+            </p>
+        </div>
+    </header>
+
     {% for post in posts %}
         {{ render_post(post) }}
     {% endfor %}
 {% endblock %}
 
 {% block pagination %}
-    <div class="pagination">
-        {% if pagination.has_prev %}
-            <a href="{{ url_for('channel_page', channel_id=channel_id, page=pagination.prev_num) }}" class="link-block">&lt; Prev</a>
-        {% else %}
-            <span></span> {% endif %}
-
-        <span style="color: #888;">Page {{ pagination.page }}</span>
-
-        {% if pagination.has_next %}
-            <a href="{{ url_for('channel_page', channel_id=channel_id, page=pagination.next_num) }}" class="link-block">Next &gt;</a>
-        {% else %}
-            <span></span>
+    {% if pages > 1 %}
+    <nav class="pagination">
+        <span>
+        {% if page > 1 %}
+            <a href="{{ url_for('channel_page', channel_id=channel.channel_id, **link_args) }}" class="link-block">&laquo; First</a>
+            <a href="{{ url_for('channel_page', channel_id=channel.channel_id, page=page - 1, **link_args) }}" class="link-block" rel="prev">&lt; Prev</a>
         {% endif %}
-    </div>
+        </span>
+
+        <span class="muted">Page {{ page }} of {{ pages }}</span>
+
+        <span>
+        {% if page < pages %}
+            <a href="{{ url_for('channel_page', channel_id=channel.channel_id, page=page + 1, **link_args) }}" class="link-block" rel="next">Next &gt;</a>
+            <a href="{{ url_for('channel_page', channel_id=channel.channel_id, page=pages, **link_args) }}" class="link-block">Last &raquo;</a>
+        {% endif %}
+        </span>
+    </nav>
+    {% endif %}
 {% endblock %}

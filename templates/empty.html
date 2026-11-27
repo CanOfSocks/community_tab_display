@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+
+{% block title %}Community Archive - not ready{% endblock %}
+
+{% block content %}
+    <article class="post">
+        {% if database_error %}
+            <h2>The archive is not available right now</h2>
+            <p class="muted">The database could not be read. If this is a new installation, run <code>python generate.py</code>
+            to build it from the post archive; otherwise check the database connection and the server log.</p>
+        {% else %}
+            <h2>The archive is empty</h2>
+            <p class="muted">Run <code>python generate.py</code> to load the posts saved by ytct into the database.</p>
+        {% endif %}
+    </article>
+{% endblock %}

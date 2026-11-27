@@ -4,23 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Community Archive{% endblock %}</title>
-    <link rel="stylesheet" type="text/css" href="/style.css">
+    <link rel="stylesheet" href="{{ asset_url('style.css') }}">
+    <link rel="icon" href="{{ url_for('favicon') }}">
+    {% block feeds %}<link rel="alternate" type="application/rss+xml" title="All community posts" href="{{ url_for('rss_feed') }}">{% endblock %}
+    <script src="{{ asset_url('script.js') }}" defer></script>
 </head>
 <body>
-    <div class="home-button">
-        <a href="/">Home</a>
-    </div>
-    
-    <div class="container">
-        <table>
-            {% block content %}{% endblock %}
-        </table>
-        
-        <div class="clearfix"></div>
-        
-        {% block pagination %}{% endblock %}
-    </div>
+    <nav class="home-button">
+        <a href="{{ url_for('index') }}">Home</a>
+    </nav>
 
-    <script src="/script.js"></script>
+    <main class="container">
+        {% block content %}{% endblock %}
+        {% block pagination %}{% endblock %}
+    </main>
 </body>
 </html>

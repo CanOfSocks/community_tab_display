@@ -1,60 +1,94 @@
-{% macro render_post(post) %}
-<tr data-timestamp="{{ post.timestamp.timestamp() }}">
-    <td>
-        <div class="post-header">
-            <img src="{{ post.profile_pic_url or '' }}" alt="Profile Picture" loading="lazy">
-            
-            <div>
-                <h3>
-                    <a href="//www.youtube.com/channel/{{ post.channel_id }}" target="_blank" rel="noopener noreferrer" class="link-block">
-                        {{ post.channel_name }}
-                    </a>
-                </h3>
-                
-                {% if post.is_members_only %}
-                    <p><i>Members only</i></p>
-                {% endif %}
-                
-                <p><small><a href="{{ url_for('single_post', post_id=post.post_id) }}" style="color: #888;" target="_blank">View Post ID: {{ post.post_id }}</a></small></p>
+{% macro render_post(post, embedded=False) %}
+{% set date_text, date_title = post_date(post) %}
+<article class="post{% if embedded %} post-embedded{% endif %}" id="{{ post.post_id }}">
+    <header class="post-header">
+        <img class="avatar" src="{{ avatar_url(post.profile_pic_url, 50) }}" alt="" loading="lazy" width="50" height="50">
+        <div>
+            <h3>
+                <a href="{{ url_for('channel_page', channel_id=post.channel_id) }}" class="link-block">{{ post.channel_name or post.channel_id }}</a>
+                <a href="{{ youtube_url('channel', post.channel_id) }}" target="_blank" rel="noopener noreferrer" class="muted small">YouTube</a>
+            </h3>
+            {% if post.is_members_only %}<p class="badge">Members only</p>{% endif %}
+            <p class="muted">
+                <a href="{{ url_for('single_post', post_id=post.post_id) }}" class="muted">
+                    <time datetime="{{ post.published_at|iso }}" {% if post.published_exact %}data-exact="1"{% else %}data-approx="1"{% endif %} title="{{ date_title }}">{{ date_text }}</time>
+                </a>
+            </p>
+        </div>
+    </header>
+
+    <div class="post-content">
+        {% if post.blocks %}<div class="post-text">{{ render_text(post) }}</div>{% endif %}
+
+        {% set extra = post.extra_data %}
+        {% set thumbnails = post.files_of('THUMBNAIL') %}
+        {% if extra.type == 'video' %}
+            <div class="attachment video">
+                {% if extra.url %}<a href="{{ extra.url }}" target="_blank" rel="noopener noreferrer">{% endif %}
+                {% for f in thumbnails %}<img src="{{ file_url(f.path) }}" alt="Video thumbnail" loading="lazy">{% endfor %}
+                <span class="caption">&#9654; {{ extra.title or 'Video' }}{% if extra.length %} ({{ extra.length }}){% endif %}{% if extra.channel %} &middot; {{ extra.channel }}{% endif %}</span>
+                {% if extra.url %}</a>{% endif %}
             </div>
-        </div>
+        {% elif extra.type == 'playlist' %}
+            <div class="attachment playlist">
+                {% for f in thumbnails %}<img src="{{ file_url(f.path) }}" alt="Playlist thumbnail" loading="lazy">{% endfor %}
+                <a href="{{ extra.url }}" target="_blank" rel="noopener noreferrer" class="link-block">Playlist: {{ extra.title or extra.playlist_id }}</a>{% if extra.video_count %} <span class="muted">({{ extra.video_count }} videos)</span>{% endif %}
+            </div>
+        {% elif extra.type == 'poll' %}
+            <ul class="attachment poll">
+                {% for choice in extra.choices %}<li>{{ choice }}</li>{% endfor %}
+                {% if extra.total %}<li class="muted total">{{ extra.total }}</li>{% endif %}
+            </ul>
+        {% elif extra.type == 'quiz' %}
+            <ul class="attachment poll quiz">
+                {% for choice in extra.choices %}
+                    <li{% if choice.correct %} class="correct"{% endif %}>{{ choice.text }}{% if choice.correct %} &#10003;{% endif %}</li>
+                {% endfor %}
+                {% set explanation = extra.choices | selectattr('correct') | map(attribute='explanation') | select | first %}
+                {% if explanation %}<li class="muted explanation">{{ explanation }}</li>{% endif %}
+                {% if extra.total %}<li class="muted total">{{ extra.total }}</li>{% endif %}
+            </ul>
+        {% elif thumbnails %}
+            {% for f in thumbnails %}<img src="{{ file_url(f.path) }}" alt="Thumbnail" loading="lazy">{% endfor %}
+        {% endif %}
 
-        <div class="post-content">
-            {% for block in post.content_blocks %}
-                <p>
-                    {% if block.link_url %}
-                        <a href="{{ block.link_url }}" target="_blank" rel="noopener noreferrer" class="link-block">
-                            {{ block.text_content }}
-                        </a>
-                    {% else %}
-                        {{ block.text_content }}
-                    {% endif %}
-                </p>
-            {% endfor %}
+        {% for f in post.files_of('IMAGE') %}
+            <a href="{{ file_url(f.path) }}" target="_blank" class="image-link"><img src="{{ file_url(f.path) }}" alt="Image {{ loop.index }}" loading="lazy"></a>
+        {% endfor %}
 
-            {% for attach in post.attachments %}
-                {% if attach.file_type in ['IMAGE'] %}
-                    <img src="/{{ attach.file_path.lstrip('/') | quote_url }}" alt="Image" loading="lazy">
+        {% if post.original_post_id %}
+            <div class="repost">
+                {% if post.original %}
+                    {{ render_post(post.original, embedded=True) }}
+                {% elif post.original_post_deleted_message %}
+                    <p class="muted"><i>{{ post.original_post_deleted_message }}</i></p>
+                {% else %}
+                    <p class="muted"><i>Reposted <a href="{{ youtube_url('post', post.original_post_id) }}" target="_blank" rel="noopener noreferrer" class="link-block">{{ post.original_post_id }}</a> (not in the archive)</i></p>
                 {% endif %}
-            {% endfor %}
-        </div>
+            </div>
+        {% elif post.original_post_deleted_message %}
+            <div class="repost"><p class="muted"><i>{{ post.original_post_deleted_message }}</i></p></div>
+        {% endif %}
+    </div>
 
-        <div class="post-footer">
-            <p>{{ post.likes_count }} likes</p>
-            <p><a href="//www.youtube.com/post/{{ post.post_id }}" target="_blank" rel="noopener noreferrer" class="link-block">{{ post.post_id }}</a></p>
-        </div>
-
+    <footer class="post-footer">
+        <p class="muted">
+            {% if post.likes_count is not none %}{{ '{:,}'.format(post.likes_count) }} like{{ '' if post.likes_count == 1 else 's' }}{% endif %}
+            {% if post.comment_count is not none %} &middot; {{ '{:,}'.format(post.comment_count) }} comment{{ '' if post.comment_count == 1 else 's' }}{% endif %}
+            &middot; <a href="{{ youtube_url('post', post.post_id) }}" target="_blank" rel="noopener noreferrer" class="link-block">{{ post.post_id }}</a>
+        </p>
+        {% if not embedded and post.files %}
         <div class="download-buttons">
-            {% for type, group in post.attachments|groupby('file_type') %}
-                {% for attach in group %}
-                    <a href="/{{ attach.file_path.lstrip('/') | quote_url }}?download=true">
-                        Download 
-                        {{ (type|capitalize if type else 'File') }} 
-                        {% if group|length > 1 %}{{ loop.index }}{% endif %}
+            {% for kind, group in post.files|groupby('kind') %}
+                {% for f in group %}
+                    <a href="{{ file_url(f.path, download=True) }}" title="{{ f.name }}{% if f.size is not none %} ({{ f.size|filesize }}){% endif %}">
+                        {%- if kind == 'FILE' -%}{{ f.name[post.post_id|length:].lstrip('-_ ') or f.name }}
+                        {%- else -%}{{ {'JSON': 'JSON', 'IMAGE': 'Image', 'THUMBNAIL': 'Thumbnail'}[kind] }}{% if group|length > 1 %} {{ loop.index }}{% endif %}{%- endif -%}
                     </a>
                 {% endfor %}
             {% endfor %}
         </div>
-    </td>
-</tr>
+        {% endif %}
+    </footer>
+</article>
 {% endmacro %}

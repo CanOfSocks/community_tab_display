@@ -1,8 +1,15 @@
 {% extends 'base.html' %}
 {% from 'post_macro.html' import render_post %}
 
-{% block title %}Post {{ post.post_id }}{% endblock %}
+{% block title %}Post {{ post.post_id }}{% if post.channel_name %} - {{ post.channel_name }}{% endif %}{% endblock %}
 
 {% block content %}
     {{ render_post(post) }}
+    {% if reposts %}
+        <p class="muted reposted-by">Reposted in:
+        {% for repost_id in reposts %}
+            <a href="{{ url_for('single_post', post_id=repost_id) }}" class="link-block">{{ repost_id }}</a>{% if not loop.last %}, {% endif %}
+        {% endfor %}
+        </p>
+    {% endif %}
 {% endblock %}

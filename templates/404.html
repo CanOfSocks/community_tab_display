@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+
+{% block title %}Not found{% endblock %}
+
+{% block content %}
+    <article class="post">
+        <h2>Not found</h2>
+        <p class="muted">This page isn't in the archive. <a href="{{ url_for('index') }}" class="link-block">Back to the channel list</a></p>
+    </article>
+{% endblock %}

@@ -1,27 +1,16 @@
-function displayTime() {
-    // Get all the rows
-    var rows = document.querySelectorAll('tr[data-timestamp]');
-
-    // Loop through each row
-    for (var i = 0; i < rows.length; i++) {
-        // Get the timestamp
-        var timestamp = rows[i].getAttribute('data-timestamp');
-
-        // Convert the timestamp to milliseconds
-        var date = new Date(timestamp * 1000);
-
-        // Format the date and time
-        var dateString = date.toLocaleString();
-
-        // Create a new element for the date
-        var dateElement = document.createElement('p');
-        dateElement.textContent = dateString;
-
-        // Add the date element to the post header
-        var postHeader = rows[i].querySelector('.post-header div');
-        postHeader.appendChild(dateElement);
-    }
-}
-
-// Call the function when the page loads
-window.onload = displayTime;
+// Show post times in the reader's own time zone and language.
+// Without JavaScript the server-rendered UTC text stays.
+document.addEventListener('DOMContentLoaded', function () {
+    var dateOnly = { year: 'numeric', month: 'short', day: 'numeric' };
+    var dateTime = { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+    document.querySelectorAll('time[datetime]').forEach(function (el) {
+        var date = new Date(el.getAttribute('datetime'));
+        if (isNaN(date)) return;
+        if (el.dataset.exact === '1') {
+            el.textContent = date.toLocaleString(undefined, dateTime);
+        } else {
+            // estimated dates: the time of day would suggest a precision we don't have
+            el.textContent = (el.dataset.approx === '1' ? '≈ ' : '') + date.toLocaleDateString(undefined, dateOnly);
+        }
+    });
+});
