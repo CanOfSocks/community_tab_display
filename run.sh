@@ -1,6 +1,13 @@
 #!/bin/sh
 set -e
 
+# access log: stdout by default, a file path, or empty to turn it off (the proxy usually logs requests too)
+ACCESS_LOG="${GUNICORN_ACCESS_LOG--}"
+set --
+if [ -n "$ACCESS_LOG" ]; then
+  set -- --access-logfile "$ACCESS_LOG"
+fi
+
 # gthread workers keep the proxy's keep-alive connections and don't block a whole
 # worker on one slow file download; requests are short, so a few threads per worker suffice.
 exec gunicorn \
@@ -12,6 +19,6 @@ exec gunicorn \
   --max-requests "${GUNICORN_MAX_REQUESTS:-1000}" \
   --max-requests-jitter "${GUNICORN_MAX_REQUESTS_JITTER:-100}" \
   --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}" \
-  --access-logfile "${GUNICORN_ACCESS_LOG:--}" \
   --chdir /app/ \
+  "$@" \
   app:app

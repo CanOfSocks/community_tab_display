@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import socket
 import sys
 import time
 import urllib.parse
@@ -19,6 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from sqlalchemy import delete, inspect, insert, select, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import models
 from models import Channel, Meta, Post, PostBlock, PostFile
@@ -533,10 +535,61 @@ def rebuild_channels(engine):
 
 
 def set_data_version(engine):
-    value = str(int(time.time()))
+    """Unix time in ns; always at least a second past the previous value, so the web app's Last-Modified
+    (whole seconds) changes with every run, even two runs within the same second."""
     with engine.begin() as conn:
+        previous = conn.execute(select(META_TABLE.c.value).where(META_TABLE.c.key == models.META_DATA_VERSION)).scalar()
+        try:
+            previous = int(previous)
+            if previous < 10 ** 12:  # stored in seconds by earlier versions
+                previous *= 1_000_000_000
+        except (TypeError, ValueError):
+            previous = 0
+        value = str(max(time.time_ns(), previous + 1_000_000_000))
         if conn.execute(update(META_TABLE).where(META_TABLE.c.key == models.META_DATA_VERSION).values(value=value)).rowcount == 0:
             conn.execute(insert(META_TABLE).values(key=models.META_DATA_VERSION, value=value))
+
+
+LOCK_STALE_SECONDS = 6 * 3600
+
+
+def acquire_lock(engine, break_lock=False) -> Optional[str]:
+    """Only one run writes at a time (also across machines sharing the database). Returns the lock value, or None
+    when another run holds it. A lock older than LOCK_STALE_SECONDS is from a run that died, and is taken over."""
+    value = f"{time.time_ns()} {socket.gethostname()}:{os.getpid()}"
+    for _ in range(2):
+        try:
+            with engine.begin() as conn:
+                conn.execute(insert(META_TABLE).values(key=models.META_RUN_LOCK, value=value))
+            return value
+        except IntegrityError:
+            pass
+        with engine.begin() as conn:
+            held = conn.execute(select(META_TABLE.c.value).where(META_TABLE.c.key == models.META_RUN_LOCK)).scalar()
+            if held is None:
+                continue  # released in the meantime
+            try:
+                age = (time.time_ns() - int(held.split(" ", 1)[0])) / 1e9
+            except ValueError:
+                age = float("inf")
+            if not break_lock and age < LOCK_STALE_SECONDS:
+                log.error("Another run is writing to the database (%s, started %.0f s ago). If it is no longer running, "
+                          "run again with --break-lock.", held.split(" ", 1)[-1], age)
+                return None
+            log.warning("Taking over the lock of %s (started %.0f s ago)", held.split(" ", 1)[-1], age)
+            # only replace the exact lock seen, in case another run is doing the same
+            if conn.execute(update(META_TABLE).where(META_TABLE.c.key == models.META_RUN_LOCK, META_TABLE.c.value == held)
+                            .values(value=value)).rowcount == 1:
+                return value
+    return None
+
+
+def release_lock(engine, value: str):
+    try:
+        with engine.begin() as conn:
+            conn.execute(delete(META_TABLE).where(META_TABLE.c.key == models.META_RUN_LOCK, META_TABLE.c.value == value))
+    except SQLAlchemyError as e:
+        log.warning("Could not release the run lock: %s", e)
 
 
 # ---------------------------------------------------------------- main
@@ -558,13 +611,35 @@ def safe_parse(source: PostSource):
         return source, None, e
 
 
-def run(post_root: str, database_url: str, full=False, do_prune=False, rebuild=False, batch_size=500, workers=8) -> int:
-    started = time.monotonic()
+def run(post_root: str, database_url: str, full=False, do_prune=False, rebuild=False, batch_size=500, workers=8,
+        break_lock=False) -> int:
     if not os.path.isdir(post_root):
         log.error("The archive folder %s does not exist (is the drive mounted?)", post_root)
         return 2
     engine = models.make_engine(database_url)
-    first_build = check_schema(engine, rebuild)
+    try:
+        models.Base.metadata.create_all(engine)  # the lock lives in ctd_meta
+        lock = acquire_lock(engine, break_lock)
+        if lock is None:
+            return 3
+        try:
+            if rebuild:
+                check_schema(engine, rebuild=True)  # drops ctd_meta too
+                lock = acquire_lock(engine, break_lock=True)
+            return _run_locked(engine, post_root, full, do_prune, rebuild, batch_size, workers)
+        finally:
+            if lock:
+                release_lock(engine, lock)
+    except SQLAlchemyError as e:
+        log.error("Database error, stopping: %s", e)
+        return 1
+    finally:
+        engine.dispose()
+
+
+def _run_locked(engine, post_root, full, do_prune, rebuild, batch_size, workers) -> int:
+    started = time.monotonic()
+    first_build = check_schema(engine, rebuild=False)
     full = full or rebuild or first_build
 
     errors: List[str] = []
@@ -588,9 +663,17 @@ def run(post_root: str, database_url: str, full=False, do_prune=False, rebuild=F
                     log.error("%s: %s", source.rel_path, error)
                 else:
                     parsed.append(result)
-                    stats["new" if source.post_id not in known_ids else "updated"] += 1
             if parsed:
-                write_batch(engine, parsed)
+                try:
+                    write_batch(engine, parsed)
+                except SQLAlchemyError as e:
+                    # the transaction was rolled back: these posts keep their old version and are retried next run
+                    stats["failed"] += len(parsed)
+                    log.error("Could not write %d posts (%s ... %s): %s", len(parsed), parsed[0][0]["source_path"],
+                              parsed[-1][0]["source_path"], e)
+                    continue
+                for post_row, _, _ in parsed:
+                    stats["new" if post_row["post_id"] not in known_ids else "updated"] += 1
             log.info("Processed %d/%d changed posts", min(start + batch_size, len(todo)), len(todo))
 
     if do_prune:
@@ -627,6 +710,8 @@ def main(argv=None) -> int:
     parser.add_argument("--rebuild", action="store_true", help="drop and recreate the tables, then load everything")
     parser.add_argument("--skip-existing", action="store_true",
                         help="kept for compatibility; unchanged posts are always skipped now")
+    parser.add_argument("--break-lock", action="store_true",
+                        help="run even if the database says another run is in progress (after a crash)")
     parser.add_argument("--batch-size", type=int, default=500, help="posts per database transaction (default 500)")
     parser.add_argument("--workers", type=int, default=8, help="threads reading .json files (default 8)")
     verbosity = parser.add_mutually_exclusive_group()
@@ -653,7 +738,8 @@ def main(argv=None) -> int:
         parser.error("--batch-size must be at least 1")
 
     return run(post_root=os.path.abspath(post_root), database_url=database_url, full=args.full,
-               do_prune=args.prune, rebuild=args.rebuild, batch_size=args.batch_size, workers=args.workers)
+               do_prune=args.prune, rebuild=args.rebuild, batch_size=args.batch_size, workers=args.workers,
+               break_lock=args.break_lock)
 
 
 if __name__ == "__main__":

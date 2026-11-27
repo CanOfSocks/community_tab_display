@@ -39,7 +39,7 @@
         <span class="muted">Page {{ page }} of {{ pages }}</span>
 
         <span>
-        {% if page < pages %}
+        {% if has_next %}
             <a href="{{ url_for('channel_page', channel_id=channel.channel_id, page=page + 1, **link_args) }}" class="link-block" rel="next">Next &gt;</a>
             <a href="{{ url_for('channel_page', channel_id=channel.channel_id, page=pages, **link_args) }}" class="link-block">Last &raquo;</a>
         {% endif %}

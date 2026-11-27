@@ -98,13 +98,17 @@ archive of ~22,000 posts over a network share, the first run took about 100 s an
 | `--rebuild` | drop and recreate the tables, then load everything (needed after a schema change; the generator says so) |
 | `--post-root PATH` | archive folder (overrides `POST_ROOT` and `config.json`) |
 | `--database-url URL` | database (default: `DATABASE_ADMIN_URL`, then `DATABASE_URL`) |
+| `--break-lock` | run even though the database says another run is in progress (after a run was killed) |
 | `--batch-size N` | posts per transaction (default 500) |
 | `--workers N` | threads reading `.json` files; helps a lot on network drives (default 8) |
 | `-v` / `-q` | more / less output |
 
 A post that changed is replaced as a whole. Edited text, new images, new like counts and exact dates show up after
-the next run. A file that can't be read is logged and retried on the next run. The exit code is 1 if anything
-failed, so it's easy to spot in a scheduled job.
+the next run. A file that can't be read, or a batch the database rejects, is logged and retried on the next run.
+The exit code is 1 if anything failed, so it's easy to spot in a scheduled job.
+
+Only one run writes at a time, even from different machines: a run that finds another one in progress exits with
+code 3. A lock left behind by a run that was killed expires after 6 hours, or can be taken over with `--break-lock`.
 
 Run it after ytct, for example:
 
@@ -144,7 +148,9 @@ In production, use gunicorn (as the Docker image does) behind a reverse proxy.
 | `DATABASE_URL` | (required) | database to read |
 | `FILES_DIR` | `./files` (`/app/files` in Docker) | the archive folder (the same folder as the generator's `post_root`) |
 | `FILES_BASE_URL` | empty | when set (e.g. `/files` or `https://cdn.example.org/posts`), pages link to files there instead of `/files` served by the app |
-| `TRUSTED_PROXIES` | `0` (`1` in Docker) | number of reverse proxies in front of the app, so `X-Forwarded-Proto/Host/Port/Prefix` are trusted |
+| `TRUSTED_PROXIES` | `0` (`1` in Docker) | number of reverse proxies in front of the app, so `X-Forwarded-For` and `X-Forwarded-Proto` are trusted |
+| `TRUST_FORWARDED_HOST` | `0` | also trust `X-Forwarded-Host` / `X-Forwarded-Port` (only if the proxy always sets them, see below) |
+| `TRUST_FORWARDED_PREFIX` | `0` | also trust `X-Forwarded-Prefix`, for running under a sub-path (the proxy must always set it) |
 | `COMPRESS` | `1` | gzip/brotli responses in the app; set `0` if the proxy compresses |
 | `PAGE_CACHE_CONTROL` | `public, max-age=60, stale-while-revalidate=300` | `Cache-Control` of pages and feeds |
 | `IMAGE_MAX_AGE` / `FILE_MAX_AGE` | 1 year / 1 hour | cache lifetime of archived images / other files (`.json` files can be rewritten) |
@@ -155,7 +161,7 @@ In production, use gunicorn (as the Docker image does) behind a reverse proxy.
 | `GUNICORN_BIND` | `0.0.0.0:9000` | |
 | `GUNICORN_KEEP_ALIVE`, `GUNICORN_MAX_REQUESTS`, `GUNICORN_MAX_REQUESTS_JITTER` | 5, 1000, 100 | |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | gunicorn's own list of trusted proxy IPs |
-| `GUNICORN_ACCESS_LOG` | `-` (stdout) | access log file; the proxy usually logs too |
+| `GUNICORN_ACCESS_LOG` | `-` (stdout) | access log file; empty turns it off (the proxy usually logs too) |
 
 Put an icon at `static/favicon.ico` if you want one; it isn't part of the repository.
 
@@ -219,6 +225,10 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # nginx passes on headers the client sent; never let a client choose the host or prefix of generated links
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Prefix "";
         proxy_http_version 1.1;
         proxy_set_header Connection "";
 
@@ -244,17 +254,23 @@ server {
 With nginx compressing, set `COMPRESS=0` in the app. When nginx serves `/files/` itself, you don't need to mount the
 archive into the app at all; pages still link to `/files/…`. To serve the files from another host, set `FILES_BASE_URL`.
 
-**Under a sub-path** (e.g. `https://example.org/community/`): pass the prefix and keep `TRUSTED_PROXIES` ≥ 1:
+The app builds links from the `Host` header nginx sends. Links in pages and feeds affect every visitor once the
+proxy caches them, so the forwarded host and prefix headers are ignored unless you turn them on, and the config above
+clears whatever a client sent.
+
+**Under a sub-path** (e.g. `https://example.org/community/`): set `TRUST_FORWARDED_PREFIX=1` (with
+`TRUSTED_PROXIES` ≥ 1) and have the proxy always send the prefix, replacing anything the client sent:
 
 ```nginx
 location /community/ {
     proxy_pass http://127.0.0.1:9000/;
     proxy_set_header X-Forwarded-Prefix /community;
-    # plus the headers above
+    # plus the other headers above
 }
 ```
 
-All links, feeds and assets then use the prefix.
+All links, feeds and assets then use the prefix. If another proxy in between rewrites the host, set
+`TRUST_FORWARDED_HOST=1` and make the outermost proxy set `X-Forwarded-Host` / `X-Forwarded-Port` itself.
 
 ## Troubleshooting
 
@@ -264,7 +280,9 @@ All links, feeds and assets then use the prefix.
   from the archive (the `.json` files are only read).
 - **Dates show "≈"**: those posts have no exact publish time. Downloading them again with ytct's `--dates` (dev branch)
   stores it, and the next generator run picks it up.
-- **RSS links point at the wrong host**: set `TRUSTED_PROXIES` to the number of proxies in front of the app, and make
-  sure the proxy sends `X-Forwarded-Proto` and `Host` / `X-Forwarded-Host`.
+- **RSS links point at the wrong host or use http**: set `TRUSTED_PROXIES` to the number of proxies in front of the
+  app, and make sure the proxy sends `Host $host` and `X-Forwarded-Proto` (and see `TRUST_FORWARDED_HOST`).
+- **"Another run is writing to the database"**: a generator run is still going, or one was killed. Wait, or run
+  again with `--break-lock` if you're sure none is running.
 - **Some channels are missing from the home page**: channels whose only posts in the archive are originals of
   reposts by other channels aren't listed; their posts are shown inside the reposts and at `/post/<id>`.

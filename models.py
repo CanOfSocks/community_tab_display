@@ -174,7 +174,8 @@ class Meta(Base):
 
 # meta keys
 META_SCHEMA_VERSION = "schema_version"
-META_DATA_VERSION = "data_version"  # Unix time of the last change, as a string
+META_DATA_VERSION = "data_version"  # Unix time in ns of the last change, as a string
+META_RUN_LOCK = "run_lock"  # "<start ns> <host>:<pid>" while a generator run is writing
 
 # tables of the previous version of this project (no longer used)
 LEGACY_TABLES = ("post_content_blocks", "post_attachments", "community_posts")

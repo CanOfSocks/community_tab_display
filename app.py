@@ -16,12 +16,14 @@ from datetime import datetime, timezone
 from functools import wraps
 
 from dotenv import load_dotenv
-from flask import Flask, Response, abort, make_response, render_template, request, send_from_directory, url_for
+from flask import (Flask, Response, abort, make_response, redirect, render_template, request, send_from_directory,
+                   url_for)
 from markupsafe import Markup, escape
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import scoped_session, sessionmaker
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.routing import BaseConverter
 
 import models
 from models import Channel, Meta, Post
@@ -59,11 +61,17 @@ DATA_VERSION_TTL = max(0, env_int("DATA_VERSION_TTL", 5))  # seconds a worker re
 IMAGE_MAX_AGE = env_int("IMAGE_MAX_AGE", 31536000)
 FILE_MAX_AGE = env_int("FILE_MAX_AGE", 3600)
 TRUSTED_PROXIES = env_int("TRUSTED_PROXIES", 0)
+# Host/port and prefix headers change every generated link, and a proxy passes them on from the client unless it
+# sets them itself, so they are only trusted when asked for (and the proxy must then always set them).
+TRUST_FORWARDED_HOST = env_bool("TRUST_FORWARDED_HOST", False)
+TRUST_FORWARDED_PREFIX = env_bool("TRUST_FORWARDED_PREFIX", False)
 
 if TRUSTED_PROXIES > 0:
-    # X-Forwarded-For/-Proto/-Host/-Port/-Prefix from the reverse proxy: correct external URLs and sub-path support
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=TRUSTED_PROXIES, x_host=TRUSTED_PROXIES,
-                            x_port=TRUSTED_PROXIES, x_prefix=TRUSTED_PROXIES)
+    # X-Forwarded-For/-Proto from the reverse proxy: client address and https links in feeds
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=TRUSTED_PROXIES,
+                            x_host=TRUSTED_PROXIES if TRUST_FORWARDED_HOST else 0,
+                            x_port=TRUSTED_PROXIES if TRUST_FORWARDED_HOST else 0,
+                            x_prefix=TRUSTED_PROXIES if TRUST_FORWARDED_PREFIX else 0)
 
 if env_bool("COMPRESS", True):
     from flask_compress import Compress
@@ -92,19 +100,29 @@ def _file_hash(path):
         return "0"
 
 
+TEMPLATE_DIR = os.path.join(app.root_path, app.template_folder)
 ASSET_VERSIONS = {name: _file_hash(os.path.join(app.static_folder, name))
                   for name in ("style.css", "script.js")}
+_APP_FILES = [os.path.abspath(__file__)] + [os.path.join(TEMPLATE_DIR, t) for t in sorted(os.listdir(TEMPLATE_DIR))] \
+    + [os.path.join(app.static_folder, name) for name in ASSET_VERSIONS]
 # changes whenever the code, templates or assets change, so cached pages are re-rendered after an upgrade
-APP_VERSION = hashlib.sha1("|".join(
-    [_file_hash(__file__)] + [_file_hash(os.path.join(app.template_folder, t)) for t in sorted(os.listdir(app.template_folder))]
-    + sorted(ASSET_VERSIONS.values())).encode()).hexdigest()[:10]
+APP_VERSION = hashlib.sha1("|".join(_file_hash(path) for path in _APP_FILES).encode()).hexdigest()[:10]
+# newest change to the app's own files: Last-Modified is never older than this, so clients that only send
+# If-Modified-Since also get pages rendered by the new version after an upgrade
+APP_MODIFIED = max((os.path.getmtime(path) for path in _APP_FILES if os.path.exists(path)), default=0)
 
 _data_version = {"value": None, "checked": float("-inf")}
 _data_version_lock = threading.Lock()
 
 
+def parse_data_version(value):
+    """The generator stores nanoseconds; older versions stored seconds."""
+    version = int(value)
+    return version * 1_000_000_000 if version < 10 ** 12 else version
+
+
 def data_version():
-    """Unix time of the last generator run that changed something (cached for DATA_VERSION_TTL seconds)."""
+    """Unix time in ns of the last generator run that changed something (cached for DATA_VERSION_TTL seconds)."""
     now = time.monotonic()
     if now - _data_version["checked"] < DATA_VERSION_TTL:
         return _data_version["value"]
@@ -113,7 +131,7 @@ def data_version():
             return _data_version["value"]
         try:
             meta = Session.get(Meta, models.META_DATA_VERSION)
-            value = int(meta.value) if meta and meta.value else None
+            value = parse_data_version(meta.value) if meta and meta.value else None
         except (SQLAlchemyError, ValueError):
             Session.rollback()
             value = None
@@ -130,7 +148,7 @@ def conditional(view):
         if version is None:  # no data yet: don't cache the "run generate.py" page
             return view(*args, **kwargs)
         etag = hashlib.sha1(f"{APP_VERSION}|{version}|{request.full_path}".encode()).hexdigest()[:24]
-        last_modified = datetime.fromtimestamp(version, timezone.utc)
+        last_modified = datetime.fromtimestamp(int(max(version / 1e9, APP_MODIFIED)), timezone.utc)
         not_modified = request.if_none_match.contains_weak(etag) if request.if_none_match else (
             request.if_modified_since is not None and request.if_modified_since >= last_modified)
         if not_modified:
@@ -258,6 +276,15 @@ def youtube_url(kind, value):
 
 # ---------------------------------------------------------------- views
 
+class YoutubeIdConverter(BaseConverter):
+    """Channel and post ids: anything else is a 404 without touching the database
+    (the id columns are ASCII, and MySQL rejects comparing them with other characters)."""
+    regex = r"[A-Za-z0-9_-]{1,64}"
+
+
+app.url_map.converters["ytid"] = YoutubeIdConverter
+
+
 def channel_or_404(channel_id):
     channel = Session.get(Channel, channel_id)
     if channel is None:
@@ -276,27 +303,33 @@ def index():
     return render_template("index.html", channels=channels)
 
 
-@app.route("/channel/<channel_id>")
+@app.route("/channel/<ytid:channel_id>")
 @conditional
 def channel_page(channel_id):
     channel = channel_or_404(channel_id)
     page = request.args.get("page", 1, type=int)
     limit = min(max(request.args.get("limit", POSTS_PER_PAGE, type=int), 1), MAX_POSTS_PER_PAGE)
-    pages = max(1, math.ceil(channel.post_count / limit))
-    if page < 1 or page > pages:
+    if page < 1:
         abort(404)
+    # one extra row tells whether a next page exists, even while the generator is still adding posts
+    # (the channel's post_count is only updated at the end of a run)
     posts = Session.scalars(
         select(Post).where(Post.channel_id == channel_id)
         .order_by(Post.published_at.desc(), Post.post_id.desc())
-        .offset((page - 1) * limit).limit(limit)
+        .offset((page - 1) * limit).limit(limit + 1)
     ).all()
+    has_next = len(posts) > limit
+    posts = posts[:limit]
+    if not posts and page > 1:
+        abort(404)
+    pages = max(math.ceil(channel.post_count / limit), page + 1 if has_next else page, 1)
     # keep a non-default page size in the pagination links
     link_args = {"limit": limit} if limit != POSTS_PER_PAGE else {}
     return render_template("channel_posts.html", channel=channel, posts=posts, page=page, pages=pages,
-                           link_args=link_args)
+                           has_next=has_next, link_args=link_args)
 
 
-@app.route("/post/<post_id>")
+@app.route("/post/<ytid:post_id>")
 @conditional
 def single_post(post_id):
     post = Session.get(Post, post_id)
@@ -330,7 +363,7 @@ def rss_feed():
                         url_for("index", _external=True), url_for("rss_feed", _external=True))
 
 
-@app.route("/rss/<channel_id>.xml")
+@app.route("/rss/<ytid:channel_id>.xml")
 @conditional
 def channel_rss_feed(channel_id):
     channel = channel_or_404(channel_id)
@@ -358,6 +391,13 @@ def serve_file(filename):
     if extension in IMAGE_EXTENSIONS and max_age >= 86400:
         response.cache_control.immutable = True
     return response
+
+
+@app.route("/style.css")
+@app.route("/script.js")
+def old_asset():
+    """URLs of the previous version, still referenced by pages cached before an upgrade."""
+    return redirect(asset_url(request.path.lstrip("/")), 302)
 
 
 @app.route("/favicon.ico")
