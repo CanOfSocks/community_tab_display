@@ -6,7 +6,8 @@
     <title>{% block title %}Community Archive{% endblock %}</title>
     <link rel="stylesheet" href="{{ asset_url('style.css') }}">
     <link rel="icon" href="{{ url_for('favicon') }}">
-    {% block feeds %}<link rel="alternate" type="application/rss+xml" title="All community posts" href="{{ url_for('rss_feed') }}">{% endblock %}
+    {% block feeds %}<link rel="alternate" type="application/rss+xml" title="All community posts" href="{{ url_for('rss_feed') }}">
+    <link rel="alternate" type="application/rss+xml" title="Members-only community posts" href="{{ url_for('members_rss_feed') }}">{% endblock %}
     <script src="{{ asset_url('script.js') }}" defer></script>
 </head>
 <body>

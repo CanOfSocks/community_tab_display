@@ -22,7 +22,8 @@ The database is only a cache of the `.json` files. It can always be rebuilt from
 - The publish date. With ytct's `--dates` option (dev branch) it's exact. Otherwise it's estimated from YouTube's
   "3 months ago" text and the download time, and shown as "≈ date". The page shows times in the reader's time zone.
 - Download buttons for the `.json`, every image, and any extra files saved next to the post.
-- RSS feeds: `/rss/rss.xml` for all channels and `/rss/<channel id>.xml` for one channel.
+- RSS feeds: `/rss/rss.xml` for all channels and `/rss/<channel id>.xml` for one channel. Members-only posts
+  (posts with YouTube's members badge) also have their own feeds: `/rss/members.xml` and `/rss/<channel id>/members.xml`.
 
 ## Archive layout
 

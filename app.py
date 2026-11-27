@@ -352,29 +352,54 @@ def rss_response(posts, title, description, link, self_url):
     return Response(body, mimetype="application/rss+xml")
 
 
+def feed_posts(channel_id=None, members_only=False):
+    query = select(Post)
+    if channel_id is None:
+        query = query.join(Channel, Channel.channel_id == Post.channel_id).where(Channel.listed.is_(True))
+    else:
+        query = query.where(Post.channel_id == channel_id)
+    if members_only:
+        query = query.where(Post.is_members_only.is_(True))
+    return Session.scalars(
+        query.order_by(Post.published_at.desc(), Post.post_id.desc()).limit(RSS_ITEMS)
+    ).all()
+
+
 @app.route("/rss/rss.xml")
 @conditional
 def rss_feed():
-    posts = Session.scalars(
-        select(Post).join(Channel, Channel.channel_id == Post.channel_id).where(Channel.listed.is_(True))
-        .order_by(Post.published_at.desc(), Post.post_id.desc()).limit(RSS_ITEMS)
-    ).all()
-    return rss_response(posts, "YouTube community posts", "Archived YouTube community posts",
+    return rss_response(feed_posts(), "YouTube community posts", "Archived YouTube community posts",
                         url_for("index", _external=True), url_for("rss_feed", _external=True))
+
+
+@app.route("/rss/members.xml")
+@conditional
+def members_rss_feed():
+    return rss_response(feed_posts(members_only=True), "YouTube members-only community posts",
+                        "Archived members-only YouTube community posts",
+                        url_for("index", _external=True), url_for("members_rss_feed", _external=True))
 
 
 @app.route("/rss/<ytid:channel_id>.xml")
 @conditional
 def channel_rss_feed(channel_id):
     channel = channel_or_404(channel_id)
-    posts = Session.scalars(
-        select(Post).where(Post.channel_id == channel_id)
-        .order_by(Post.published_at.desc(), Post.post_id.desc()).limit(RSS_ITEMS)
-    ).all()
     name = channel.channel_name or channel_id
-    return rss_response(posts, f"{name} - community posts", f"Archived YouTube community posts of {name}",
+    return rss_response(feed_posts(channel_id), f"{name} - community posts",
+                        f"Archived YouTube community posts of {name}",
                         url_for("channel_page", channel_id=channel_id, _external=True),
                         url_for("channel_rss_feed", channel_id=channel_id, _external=True))
+
+
+@app.route("/rss/<ytid:channel_id>/members.xml")
+@conditional
+def channel_members_rss_feed(channel_id):
+    channel = channel_or_404(channel_id)
+    name = channel.channel_name or channel_id
+    return rss_response(feed_posts(channel_id, members_only=True), f"{name} - members-only community posts",
+                        f"Archived members-only YouTube community posts of {name}",
+                        url_for("channel_page", channel_id=channel_id, _external=True),
+                        url_for("channel_members_rss_feed", channel_id=channel_id, _external=True))
 
 
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "jfif"}
