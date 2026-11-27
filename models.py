@@ -88,6 +88,9 @@ class Post(Base):
         Index("ix_ctd_posts_channel_published", "channel_id", "published_at", "post_id"),
         Index("ix_ctd_posts_published", "published_at", "post_id"),
         Index("ix_ctd_posts_original", "original_post_id"),
+        # members-only feeds and the channel page's "has members posts" check; the generator adds it to
+        # existing databases, so it needs no SCHEMA_VERSION bump
+        Index("ix_ctd_posts_members", "is_members_only", "channel_id", "published_at", "post_id"),
         MYSQL_TABLE_ARGS,
     )
 

@@ -22,17 +22,18 @@
 
         {% set extra = post.extra_data %}
         {% set thumbnails = post.files_of('THUMBNAIL') %}
+        {% set extra_url = safe_url(extra.url) %}
         {% if extra.type == 'video' %}
             <div class="attachment video">
-                {% if extra.url %}<a href="{{ extra.url }}" target="_blank" rel="noopener noreferrer">{% endif %}
+                {% if extra_url %}<a href="{{ extra_url }}" target="_blank" rel="noopener noreferrer">{% endif %}
                 {% for f in thumbnails %}<img src="{{ file_url(f.path) }}" alt="Video thumbnail" loading="lazy">{% endfor %}
                 <span class="caption">&#9654; {{ extra.title or 'Video' }}{% if extra.length %} ({{ extra.length }}){% endif %}{% if extra.channel %} &middot; {{ extra.channel }}{% endif %}</span>
-                {% if extra.url %}</a>{% endif %}
+                {% if extra_url %}</a>{% endif %}
             </div>
         {% elif extra.type == 'playlist' %}
             <div class="attachment playlist">
                 {% for f in thumbnails %}<img src="{{ file_url(f.path) }}" alt="Playlist thumbnail" loading="lazy">{% endfor %}
-                <a href="{{ extra.url }}" target="_blank" rel="noopener noreferrer" class="link-block">Playlist: {{ extra.title or extra.playlist_id }}</a>{% if extra.video_count %} <span class="muted">({{ extra.video_count }} videos)</span>{% endif %}
+                {% if extra_url %}<a href="{{ extra_url }}" target="_blank" rel="noopener noreferrer" class="link-block">Playlist: {{ extra.title or extra.playlist_id }}</a>{% else %}<span>Playlist: {{ extra.title or extra.playlist_id or 'unavailable' }}</span>{% endif %}{% if extra.video_count %} <span class="muted">({{ extra.video_count }} videos)</span>{% endif %}
             </div>
         {% elif extra.type == 'poll' %}
             <ul class="attachment poll">

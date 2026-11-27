@@ -259,13 +259,19 @@ def absolute_url(url: Optional[str]) -> Optional[str]:
     return url
 
 
+def http_url(url: Optional[str]) -> Optional[str]:
+    """absolute_url, keeping only http(s) links (pages never link to javascript:, data:... URLs)."""
+    url = absolute_url(url)
+    return url if url and url.lower().startswith(("http://", "https://")) else None
+
+
 def run_url(run: dict) -> Optional[str]:
     url = get(run, "urlEndpoint", "url") or get(run, "browseEndpoint", "url") \
         or get(run, "navigationEndpoint", "urlEndpoint", "url") \
         or get(run, "navigationEndpoint", "commandMetadata", "webCommandMetadata", "url")
     if not url and get(run, "navigationEndpoint", "watchEndpoint", "videoId"):
         url = "/watch?v=" + run["navigationEndpoint"]["watchEndpoint"]["videoId"]
-    return absolute_url(url)
+    return http_url(url)
 
 
 def author_picture(author) -> Optional[str]:
@@ -356,7 +362,7 @@ def parse_attachment(attachment) -> Optional[dict]:
     if "videoRenderer" in attachment:
         video = attachment["videoRenderer"]
         video_id = video.get("videoId")
-        url = absolute_url(get(video, "watchEndpoint", "url")) or (f"{YOUTUBE}/watch?v={video_id}" if video_id else None)
+        url = http_url(get(video, "watchEndpoint", "url")) or (f"{YOUTUBE}/watch?v={video_id}" if video_id else None)
         return {
             "type": "video",
             "video_id": video_id,
@@ -417,7 +423,7 @@ def parse_post(source: PostSource) -> Tuple[dict, List[dict], List[dict]]:
         "downloaded_at": downloaded_at,
         "likes_count": likes,
         "comment_count": parse_count(text_of(data.get("comment_count"))),
-        "is_members_only": data.get("sponsor_only_badge") is not None,
+        "is_members_only": bool(data.get("sponsor_only_badge")),
         "original_post_id": original.get("post_id") if original else None,
         "original_post_deleted_message": deleted_message if isinstance(deleted_message, str) else None,
         "extra": json.dumps(extra, ensure_ascii=False) if extra else None,
@@ -447,8 +453,16 @@ def check_schema(engine, rebuild: bool) -> bool:
     """Create the tables; returns True if the database is empty (first build)."""
     if rebuild:
         log.info("Dropping and recreating the %s* tables", models.TABLE_PREFIX)
-        models.Base.metadata.drop_all(engine)
+        # ctd_meta stays: it holds this run's lock, which must not disappear while the tables are rebuilt
+        models.Base.metadata.drop_all(engine, tables=[t for t in models.Base.metadata.sorted_tables
+                                                      if t is not META_TABLE])
+        with engine.begin() as conn:
+            conn.execute(delete(META_TABLE).where(META_TABLE.c.key == models.META_SCHEMA_VERSION))
     models.Base.metadata.create_all(engine)
+    # indexes added to a model after its table was created (create_all skips existing tables)
+    for table in models.Base.metadata.sorted_tables:
+        for index in table.indexes:
+            index.create(engine, checkfirst=True)
     with engine.begin() as conn:
         version = conn.execute(select(META_TABLE.c.value).where(META_TABLE.c.key == models.META_SCHEMA_VERSION)).scalar()
         if version is None:
@@ -624,8 +638,7 @@ def run(post_root: str, database_url: str, full=False, do_prune=False, rebuild=F
             return 3
         try:
             if rebuild:
-                check_schema(engine, rebuild=True)  # drops ctd_meta too
-                lock = acquire_lock(engine, break_lock=True)
+                check_schema(engine, rebuild=True)  # keeps ctd_meta and so the lock
             return _run_locked(engine, post_root, full, do_prune, rebuild, batch_size, workers)
         finally:
             if lock:

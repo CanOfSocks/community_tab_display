@@ -16,8 +16,9 @@
         <pubDate>{{ post.published_at|rfc822 }}</pubDate>
         <description>{% filter forceescape %}
             <div style="white-space: pre-wrap">{{ render_text(post) }}</div>
-            {%- if post.extra_data.type in ('video', 'playlist') and post.extra_data.url %}
-            <p><a href="{{ post.extra_data.url }}">{{ post.extra_data.title or post.extra_data.url }}</a></p>
+            {%- set extra_url = safe_url(post.extra_data.url) %}
+            {%- if post.extra_data.type in ('video', 'playlist') and extra_url %}
+            <p><a href="{{ extra_url }}">{{ post.extra_data.title or extra_url }}</a></p>
             {%- elif post.extra_data.type in ('poll', 'quiz') %}
             <ul>{% for choice in post.extra_data.choices %}<li>{{ choice.text if choice is mapping else choice }}</li>{% endfor %}</ul>
             {%- endif %}

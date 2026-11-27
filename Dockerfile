@@ -19,6 +19,6 @@ USER app
 EXPOSE 9000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.getenv('GUNICORN_BIND', '0.0.0.0:9000').rsplit(':', 1)[1], timeout=4)"
+    CMD ["python", "/app/healthcheck.py"]
 
 ENTRYPOINT ["/app/run.sh"]

@@ -147,7 +147,9 @@ def conditional(view):
         version = data_version()
         if version is None:  # no data yet: don't cache the "run generate.py" page
             return view(*args, **kwargs)
-        etag = hashlib.sha1(f"{APP_VERSION}|{version}|{request.full_path}".encode()).hexdigest()[:24]
+        # host_url (scheme, host and prefix) is in feeds' absolute links: a client that saw them under another
+        # address must get them again, not a 304
+        etag = hashlib.sha1(f"{APP_VERSION}|{version}|{request.host_url}|{request.full_path}".encode()).hexdigest()[:24]
         last_modified = datetime.fromtimestamp(int(max(version / 1e9, APP_MODIFIED)), timezone.utc)
         not_modified = request.if_none_match.contains_weak(etag) if request.if_none_match else (
             request.if_modified_since is not None and request.if_modified_since >= last_modified)
@@ -236,8 +238,10 @@ def filesize_filter(size):
         size /= 1024
 
 
+@app.template_global()
 def safe_url(url):
-    if url and url.lower().startswith(("https://", "http://")):
+    """Only http(s) links reach a page: anything else (javascript:, data:...) is dropped."""
+    if isinstance(url, str) and url.lower().startswith(("https://", "http://")):
         return url
     return None
 
@@ -292,6 +296,19 @@ def channel_or_404(channel_id):
     return channel
 
 
+def must_exist(model, arg):
+    """404 before @conditional can answer 304, so a removed channel or post doesn't stay "not modified".
+    The view's own Session.get of the same row is then served from the session, without a second query."""
+    def decorator(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            if Session.get(model, kwargs[arg]) is None:
+                abort(404)
+            return view(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
 @app.route("/")
 @conditional
 def index():
@@ -304,6 +321,7 @@ def index():
 
 
 @app.route("/channel/<ytid:channel_id>")
+@must_exist(Channel, "channel_id")
 @conditional
 def channel_page(channel_id):
     channel = channel_or_404(channel_id)
@@ -325,11 +343,15 @@ def channel_page(channel_id):
     pages = max(math.ceil(channel.post_count / limit), page + 1 if has_next else page, 1)
     # keep a non-default page size in the pagination links
     link_args = {"limit": limit} if limit != POSTS_PER_PAGE else {}
+    has_members_posts = Session.scalar(
+        select(Post.post_id).where(Post.is_members_only.is_(True), Post.channel_id == channel_id).limit(1)
+    ) is not None
     return render_template("channel_posts.html", channel=channel, posts=posts, page=page, pages=pages,
-                           has_next=has_next, link_args=link_args)
+                           has_next=has_next, link_args=link_args, has_members_posts=has_members_posts)
 
 
 @app.route("/post/<ytid:post_id>")
+@must_exist(Post, "post_id")
 @conditional
 def single_post(post_id):
     post = Session.get(Post, post_id)
@@ -381,6 +403,7 @@ def members_rss_feed():
 
 
 @app.route("/rss/<ytid:channel_id>.xml")
+@must_exist(Channel, "channel_id")
 @conditional
 def channel_rss_feed(channel_id):
     channel = channel_or_404(channel_id)
@@ -392,6 +415,7 @@ def channel_rss_feed(channel_id):
 
 
 @app.route("/rss/<ytid:channel_id>/members.xml")
+@must_exist(Channel, "channel_id")
 @conditional
 def channel_members_rss_feed(channel_id):
     channel = channel_or_404(channel_id)

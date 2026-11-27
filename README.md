@@ -149,7 +149,7 @@ In production, use gunicorn (as the Docker image does) behind a reverse proxy.
 | `DATABASE_URL` | (required) | database to read |
 | `FILES_DIR` | `./files` (`/app/files` in Docker) | the archive folder (the same folder as the generator's `post_root`) |
 | `FILES_BASE_URL` | empty | when set (e.g. `/files` or `https://cdn.example.org/posts`), pages link to files there instead of `/files` served by the app |
-| `TRUSTED_PROXIES` | `0` (`1` in Docker) | number of reverse proxies in front of the app, so `X-Forwarded-For` and `X-Forwarded-Proto` are trusted |
+| `TRUSTED_PROXIES` | `0` (`1` in Docker) | number of reverse proxies in front of the app, so `X-Forwarded-For` and `X-Forwarded-Proto` are trusted. Set `0` if clients reach the app directly, or they can choose the http/https of generated links |
 | `TRUST_FORWARDED_HOST` | `0` | also trust `X-Forwarded-Host` / `X-Forwarded-Port` (only if the proxy always sets them, see below) |
 | `TRUST_FORWARDED_PREFIX` | `0` | also trust `X-Forwarded-Prefix`, for running under a sub-path (the proxy must always set it) |
 | `COMPRESS` | `1` | gzip/brotli responses in the app; set `0` if the proxy compresses |
@@ -159,7 +159,8 @@ In production, use gunicorn (as the Docker image does) behind a reverse proxy.
 | `RSS_ITEMS` | 50 | posts per feed |
 | `DATA_VERSION_TTL` | 5 | seconds a worker reuses the "data changed" check |
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` | 2 / 4 | gunicorn `gthread` workers and threads per worker |
-| `GUNICORN_BIND` | `0.0.0.0:9000` | |
+| `GUNICORN_BIND` | `0.0.0.0:9000` | `host:port` or `unix:/path/to.sock`; the health check follows it |
+| `HEALTHCHECK_URL` | empty | URL the Docker health check requests instead of `/healthz` on `GUNICORN_BIND` |
 | `GUNICORN_KEEP_ALIVE`, `GUNICORN_MAX_REQUESTS`, `GUNICORN_MAX_REQUESTS_JITTER` | 5, 1000, 100 | |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | gunicorn's own list of trusted proxy IPs |
 | `GUNICORN_ACCESS_LOG` | `-` (stdout) | access log file; empty turns it off (the proxy usually logs too) |
@@ -198,6 +199,9 @@ services:
 ```
 
 Builds of the `dev` branch are published as `ghcr.io/canofsocks/community-tab-display:dev` (and `dev-<short sha>`).
+
+The image trusts one reverse proxy (`TRUSTED_PROXIES=1`), so publish the port only to the proxy, as above
+(`127.0.0.1:9000`). If clients can reach port 9000 directly, set `TRUSTED_PROXIES=0`.
 
 The container runs as uid 1000, so the archive must be readable by that user (or set `user:`). It has a health check
 on `/healthz`. The generator can run from the same image:

@@ -6,7 +6,9 @@
 {% block feeds %}
     {{ super() }}
     <link rel="alternate" type="application/rss+xml" title="{{ channel.channel_name or channel.channel_id }}" href="{{ url_for('channel_rss_feed', channel_id=channel.channel_id) }}">
+    {% if has_members_posts %}
     <link rel="alternate" type="application/rss+xml" title="{{ channel.channel_name or channel.channel_id }} (members only)" href="{{ url_for('channel_members_rss_feed', channel_id=channel.channel_id) }}">
+    {% endif %}
 {% endblock %}
 
 {% block content %}
@@ -18,7 +20,7 @@
                 {{ '{:,}'.format(channel.post_count) }} post{{ '' if channel.post_count == 1 else 's' }}
                 &middot; <a href="{{ youtube_url('channel', channel.channel_id) }}" target="_blank" rel="noopener noreferrer" class="link-block">YouTube</a>
                 &middot; <a href="{{ url_for('channel_rss_feed', channel_id=channel.channel_id) }}" class="link-block">RSS</a>
-                &middot; <a href="{{ url_for('channel_members_rss_feed', channel_id=channel.channel_id) }}" class="link-block">Members RSS</a>
+                {% if has_members_posts %}&middot; <a href="{{ url_for('channel_members_rss_feed', channel_id=channel.channel_id) }}" class="link-block">Members RSS</a>{% endif %}
             </p>
         </div>
     </header>
